@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg_dark">#0F1422</color>
+    <color name="surface_dark">#182036</color>
+    <color name="rose_quartz">#F7CAC9</color>
+    <color name="serenity">#91A8D0</color>
+    <color name="text_primary">#F4F6FB</color>
+    <color name="text_muted">#9BA7C0</color>
+    <color name="border_subtle">#29344E</color>
+</resources>
