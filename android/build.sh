@@ -74,7 +74,15 @@ if [ -z "$D8" ] && [ -z "$DX" ]; then
   exit 1
 fi
 
-KEYSTORE="${KEYSTORE:-svtmatch.keystore}"
+if [ -z "${KEYSTORE:-}" ]; then
+  if [ -f "../../secrets/android/svt-match/svtmatch.keystore" ]; then
+    KEYSTORE="../../secrets/android/svt-match/svtmatch.keystore"
+  elif [ -f "$HOME/Library/CloudStorage/SynologyDrive-main/coding/secrets/android/svt-match/svtmatch.keystore" ]; then
+    KEYSTORE="$HOME/Library/CloudStorage/SynologyDrive-main/coding/secrets/android/svt-match/svtmatch.keystore"
+  else
+    KEYSTORE="svtmatch.keystore"
+  fi
+fi
 KS_PASS="${KS_PASS:-svtmatch-local}"
 KEY_ALIAS="${KEY_ALIAS:-svtmatch}"
 
