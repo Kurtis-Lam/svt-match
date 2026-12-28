@@ -1,0 +1,135 @@
+name: Build and Release APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Verify JavaScript syntax
+        run: |
+          set -euo pipefail
+          find public/js api -name '*.js' -print0 | while IFS= read -r -d '' f; do
+            node --check "$f"
+          done
+          echo "All JS syntax checks passed."
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Ensure Android SDK platform and build-tools
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME}}"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          if [ ! -f "$SDK_ROOT/platforms/android-34/android.jar" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34"
+          fi
+          if [ ! -d "$SDK_ROOT/build-tools/34.0.0" ]; then
+            "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0"
+          fi
+
+      - name: Run Android updater JVM tests
+        run: |
+          mkdir -p .cache
+          curl -fsSL -o .cache/json.jar \
+            "https://repo1.maven.org/maven2/org/json/json/20240303/json-20240303.jar"
+          chmod +x android/test.sh android/build.sh
+          JSON_JAR="$PWD/.cache/json.jar" ./android/test.sh
+
+      - name: Read version and release notes
+        id: meta
+        run: |
+          VERSION="$(tr -d '[:space:]' < VERSION.txt)"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid VERSION.txt: '$VERSION'" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+          python3 - "$VERSION" <<'PY' > release_notes.md
+          import re, sys
+
+          version = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          pattern = re.compile(rf"^## \[{re.escape(version)}\][^\n]*\n(.*?)(?=^## \[|\Z)", re.M | re.S)
+          m = pattern.search(text)
+          if m and m.group(1).strip():
+              print(m.group(1).strip())
+          else:
+              print(f"Release v{version} (no matching entry found in CHANGELOG.md).")
+          PY
+
+          echo "--- Release notes ---"
+          cat release_notes.md
+
+      - name: Configure signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/svtmatch.keystore
+            echo "KS_PASS=${KEYSTORE_PASS:-svtmatch-local}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${KEY_ALIAS:-svtmatch}" >> "$GITHUB_ENV"
+            echo "Using repository signing keystore."
+          else
+            echo "KEYSTORE_BASE64 secret not set; android/build.sh will generate a signing keystore."
+          fi
+
+      - name: Build APK
+        run: |
+          chmod +x android/build.sh
+          ./android/build.sh
+          ls -lh android/build/SVTMatch.apk "android/build/SVTMatch-v${{ steps.meta.outputs.version }}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SVTMatch-v${{ steps.meta.outputs.version }}
+          path: android/build/SVTMatch-v${{ steps.meta.outputs.version }}.apk
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          APK="android/build/SVTMatch-v${VERSION}.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release $TAG..."
+            gh release upload "$TAG" "$APK" --clobber
+            gh release edit "$TAG" --title "SVT MATCH $TAG" --notes-file release_notes.md
+          else
+            echo "Creating release $TAG..."
+            gh release create "$TAG" "$APK" \
+              --title "SVT MATCH $TAG" \
+              --notes-file release_notes.md \
+              --target "${{ github.sha }}"
+          fi
