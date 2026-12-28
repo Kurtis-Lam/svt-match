@@ -1,9 +1,18 @@
 .firebase/
 .vercel/
+.cache/
 credentials/
 node_modules/
 
-.env.local
+.env
+.env.*
+*.b64
+*.keystore
+*.apk
+release_notes.md
+android/build/
+Thumbs.db
+
 format.py
 misc.txt
 sampledata.json
